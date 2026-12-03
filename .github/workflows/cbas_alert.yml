@@ -2,24 +2,33 @@ name: CBAS Telegram Alert 自動推播
 
 on:
   schedule:
-    # GitHub Action 使用的是 UTC 時間。台灣是 UTC+8。
-    # 所以台灣晚上 21:00 = UTC 下午 13:00
-    # Cron 格式: 分 時 日 月 星期 (這裡設定為每天 13:00 UTC)
+    # GitHub Action 使用 UTC。台灣 21:00 = UTC 13:00。
+    # 週末、休市日照跑，但資料日沒變就不重送（見 cb_alert.py）。
     - cron: '0 13 * * *'
-    
-  workflow_dispatch: 
-    # 加入這行，讓你可以隨時在 GitHub 網頁上手動點擊「Run workflow」來測試
+  workflow_dispatch:
+    inputs:
+      force:
+        description: '同一資料日也強制重送'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # 把 state/breakouts.json（前一日突破名單）提交回 repo，用來標示「今日新突破」
+
+concurrency:
+  group: cbas-alert
+  cancel-in-progress: false
 
 jobs:
   run-python-script:
-    runs-on: ubuntu-latest # 使用最新版的 Ubuntu 虛擬機
+    runs-on: ubuntu-latest
 
     steps:
       - name: 取得程式碼 (Checkout repository)
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: 設定 Python 3.10 環境
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: '3.10'
 
@@ -30,8 +39,17 @@ jobs:
 
       - name: 執行 Python 腳本 (Run script)
         env:
-          # 將 GitHub Secrets 帶入環境變數中，供 Python 讀取
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
+          FORCE_SEND: ${{ github.event.inputs.force == 'true' && '1' || '' }}
         run: |
           python cb_alert.py
+
+      - name: 保存今日突破名單 (Commit state)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/breakouts.json 2>/dev/null || exit 0
+          git diff --cached --quiet && exit 0
+          git commit -m "chore: 更新突破名單 $(date -u +%F)"
+          git push
